@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Presence | Attendance, reimagined</title>
+<meta name="description" content="A premium online attendance management system for institutions — real-time attendance, medical &amp; duty leave, and analytics in one place.">
+<script>
+// Applied before paint so the page never flashes the wrong theme on load.
+(function () {
+  try {
+    var saved = localStorage.getItem('presence-theme');
+    var theme = saved || (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+    document.documentElement.setAttribute('data-theme', theme);
+  } catch (e) {
+    document.documentElement.setAttribute('data-theme', 'dark');
+  }
+})();
+</script>
+</head>
+<body>
+<div id="root"></div>
+<script type="module" src="/src/main.jsx"></script>
+</body>
+</html>
