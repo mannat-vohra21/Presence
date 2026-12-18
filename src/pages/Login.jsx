@@ -24,7 +24,7 @@ export default function Login() {
     setFeedback({ text: '', cls: '' });
 
     let loggedIn;
-    Promise.all([login(email.trim(), pass), wait(MIN_SPINNER)])
+    Promise.all([login(email.trim(), pass, remember), wait(MIN_SPINNER)])
       .then((results) => {
         loggedIn = results[0];
         setSession(loggedIn, remember);
@@ -32,7 +32,7 @@ export default function Login() {
         return wait(500);
       })
       .then(() => {
-        navigate(loggedIn.role === 'teacher' ? 'teacher' : 'student');
+        navigate(loggedIn.role === 'student' ? 'student' : 'teacher'); // teacher + dean share the staff dashboard
       })
       .catch((err) => {
         setFeedback({ text: err.message, cls: 'err' });

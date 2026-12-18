@@ -23,7 +23,7 @@ export default function useFetch(url) {
       try {
         const res = await fetch(url, { signal: controller.current.signal });
         if (!res.ok) throw new Error('Server replied with status ' + res.status);
-        const json = await res.json();
+        const json = res.status === 204 ? [] : await res.json(); // 204 No Content = nothing to show (empty state)
         setState({ data: json, loading: false, error: '' });
       } catch (err) {
         if (err.name === 'AbortError') return; // cancelled on purpose, not an error

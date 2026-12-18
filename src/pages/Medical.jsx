@@ -9,11 +9,14 @@ import { useData } from '../context/DataContext';
 import { useToast } from '../context/ToastContext';
 import { CardFilterContext, TopSearchContext, cardFilter, itemHidden } from '../context/FilterContext';
 import { fmtDate, fmtRange } from '../utils/format';
+import { readFileAsDataUrl } from '../utils/api';
+
+const MAX_CERT_BYTES = 2 * 1024 * 1024; // 2 MB
 
 const STATUS_FILTERS = ['All statuses', 'Pending', 'Approved', 'Rejected', 'Expired'];
 
 /* ---------- student: apply form ---------- */
-function MedicalForm({ style }) {
+export function MedicalForm({ style }) {
   const { role } = useAuth();
   const { addLeave } = useData();
   const toast = useToast();
@@ -22,6 +25,7 @@ function MedicalForm({ style }) {
   const start = useRef(null);
   const end = useRef(null);
   const cert = useRef(null);
+  const [busy, setBusy] = useState(false);
 
   function onStartChange() {
     end.current.min = start.current.value;
@@ -35,14 +39,26 @@ function MedicalForm({ style }) {
     if (!start.current.value || !end.current.value) { toast('Select both start and end dates.', 'error'); return; }
     if (end.current.value < start.current.value) { toast('End date cannot be before start date.', 'error'); return; }
     if (!cert.current.files || !cert.current.files.length) { toast('Please attach your medical certificate.', 'error'); return; }
-    addLeave('medical', {
-      start: start.current.value,
-      end: end.current.value,
-      reason: reason.current.value.trim(),
-      cert: cert.current.files[0].name,
-    });
-    formRef.current.reset();
-    toast('Medical leave request submitted.', 'ok');
+    const file = cert.current.files[0];
+    if (file.size > MAX_CERT_BYTES) { toast('Certificate must be smaller than 2 MB.', 'error'); return; }
+    if (!/\.(pdf|jpe?g|png)$/i.test(file.name)) { toast('Certificate must be a PDF, JPG or PNG.', 'error'); return; }
+
+    // Promise chain: read the file -> send it to the server -> clear the form.
+    setBusy(true);
+    readFileAsDataUrl(file)
+      .then((certData) => addLeave('medical', {
+        start: start.current.value,
+        end: end.current.value,
+        reason: reason.current.value.trim(),
+        cert: file.name,
+        certData,
+      }))
+      .then(() => {
+        formRef.current.reset();
+        toast('Medical leave request sent to the Dean.', 'ok');
+      })
+      .catch((err) => toast(err.message, 'error'))
+      .finally(() => setBusy(false));
   }
 
   return (
@@ -65,9 +81,9 @@ function MedicalForm({ style }) {
         </div>
         <div className="field">
           <label htmlFor="med-cert">Certificate upload</label>
-          <input type="file" id="med-cert" ref={cert} accept=".pdf,.jpg,.png" />
+          <input type="file" id="med-cert" ref={cert} accept=".pdf,.jpg,.jpeg,.png" />
         </div>
-        <button type="submit" className="btn btn-primary btn-block">Submit Request</button>
+        <button type="submit" className={'btn btn-primary btn-block' + (busy ? ' is-loading' : '')} disabled={busy}>{busy ? 'Submitting…' : 'Submit Request'}</button>
       </form>
     </div>
   );
@@ -147,7 +163,7 @@ export default function Medical() {
         </div>
 
         <div className="callout">
-          ⚠️ <span>Medical leave requests are approvable only within <b>5 days</b> of submission. Requests left unreviewed past this window are automatically marked <b>Expired</b>. (UI illustration only.)</span>
+          ⚠️ <span>Medical leave requests are approvable only within <b>5 days</b> of submission. Requests left unreviewed past this window are automatically marked <b>Expired</b>. Only the <b>Dean</b> can approve or reject them.</span>
         </div>
 
         <div className="grid-split-leave mb-24">

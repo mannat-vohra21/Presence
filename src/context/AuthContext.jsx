@@ -1,24 +1,24 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { KEY, load, save } from '../utils/storage';
+import { KEY } from '../utils/storage';
+import { api } from '../utils/api';
 
 /* ============================================================
-   AUTH CONTEXT — localStorage only, no backend.
-   "Accounts" are plain JSON objects saved to localStorage to
-   simulate registration and login.
+   AUTH CONTEXT — accounts live in the backend database
+   (server/app.js). Passwords are hashed with bcrypt on the server;
+   the browser only gets an httpOnly login cookie.
+
+   Local Storage still remembers WHO is signed in (name, email,
+   role, id — never the password) so the UI shows the right
+   dashboard instantly; /api/auth/me then double-checks it.
+
+   Roles: student · teacher · dean.
+   The dean sees the same staff screens as a teacher (so `role`
+   is reported as 'teacher' to the pages), but `isDean` is true
+   and only the dean gets the Approve / Reject buttons for
+   medical and duty leave — the server enforces the same rule.
    ============================================================ */
 
-/* ---------- storage functions (swap for real API calls later) ---------- */
-function getUsers() {
-  const users = load(KEY.users, []);
-  return Array.isArray(users) ? users : [];
-}
-function saveUsers(users) {
-  save(KEY.users, users);
-}
-function findUser(email) {
-  const e = (email || '').trim().toLowerCase();
-  return getUsers().filter((u) => u.email.toLowerCase() === e)[0] || null;
-}
+/* ---------- session cache in Local Storage / Session Storage ---------- */
 function readSession() {
   try {
     const raw = localStorage.getItem(KEY.session) || sessionStorage.getItem(KEY.session);
@@ -46,19 +46,8 @@ function removeSession() {
   } catch (e) { /* ignore */ }
 }
 
-// Seed two demo accounts (one per role) so sign-in can be tried immediately.
-function seedUsers() {
-  if (getUsers().length === 0) {
-    saveUsers([
-      { name: 'John', id: 'EMP1001', email: 'john@gmail.com', password: '123456', role: 'teacher' },
-      { name: 'Riya', id: '21CS114', email: 'riya@gmail.com', password: '123456', role: 'student' },
-    ]);
-  }
-}
-
 /* ============================================================
-   JAVASCRIPT PROMISES — the "fake server" behind sign in / sign up
-   (Topic 4: Promise)
+   JAVASCRIPT PROMISES (Topic 4: Promise)
    ------------------------------------------------------------
    A Promise says: "I don't have the answer yet, but I'll either
    RESOLVE with it or REJECT with an error later."
@@ -67,59 +56,23 @@ function seedUsers() {
              -> rejected  (reject)
 
    wait(ms)          resolves after a delay
-   serverLogin()     resolves with the user, or rejects with an error
-   serverSignup()    same idea for creating an account
+   login()/signup()  call the REAL server with fetch(), which
+                     returns a Promise: resolves with the user, or
+                     rejects with the server's error message
    .then() / .catch() / .finally() and Promise.all() are used by the
    Login and Signup pages.
    ============================================================ */
-export const SERVER_DELAY = 650; // pretend network time (ms)
 export const MIN_SPINNER = 500;  // spinner stays visible at least this long
 
 export function wait(ms) {
   return new Promise((resolve) => { setTimeout(resolve, ms); });
 }
 
-function serverLogin(email, pass) {
-  return new Promise((resolve, reject) => {
-    setTimeout(() => {
-      const user = findUser(email);
-      if (!user || user.password !== pass) reject(new Error('Incorrect email or password.'));
-      else resolve(user);
-    }, SERVER_DELAY);
-  });
-}
-
-function serverSignup(data) {
-  return new Promise((resolve, reject) => {
-    setTimeout(() => {
-      if (!data.id) { reject(new Error('Please enter your Roll No. / Employee ID.')); return; }
-      if (!data.role) { reject(new Error('Please select whether you are registering as a Student or Teacher.')); return; }
-      if (data.pass !== data.confirm) { reject(new Error('Passwords do not match.')); return; }
-      if (findUser(data.email)) { reject(new Error('An account with this email already exists.')); return; }
-      const idTaken = getUsers().some((u) => (u.id || '').toLowerCase() === data.id.toLowerCase());
-      if (idTaken) { reject(new Error('That Roll No. / Employee ID is already registered.')); return; }
-
-      const users = getUsers();
-      const newUser = { name: data.name, id: data.id, email: data.email, password: data.pass, role: data.role };
-      users.push(newUser);
-      saveUsers(users);
-      resolve(newUser);
-    }, SERVER_DELAY);
-  });
-}
-
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const [users, setUsers] = useState(() => { seedUsers(); return getUsers(); });
   const [session, setSessionState] = useState(() => readSession());
-
-  // Keep the users list fresh if another tab registers someone.
-  useEffect(() => {
-    const onStorage = () => setUsers(getUsers());
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, []);
+  const [users, setUsers] = useState([]);
 
   const setSession = useCallback((user, remember) => {
     writeSession(user, remember);
@@ -127,33 +80,58 @@ export function AuthProvider({ children }) {
   }, []);
 
   const clearSession = useCallback(() => {
+    api('POST', '/api/auth/logout').catch(() => {});
     removeSession();
     setSessionState(null);
+    setUsers([]);
   }, []);
 
-  const login = useCallback((email, pass) => serverLogin(email, pass), []);
+  // On load: is the login cookie still valid? Refresh the cached user, or sign out.
+  useEffect(() => {
+    if (!readSession()) return;
+    api('GET', '/api/auth/me')
+      .then((user) => setSession(user, !!localStorage.getItem(KEY.session)))
+      .catch((err) => { if (err.status === 401) { removeSession(); setSessionState(null); } });
+  }, [setSession]);
 
-  const signup = useCallback(
-    (data) => serverSignup(data).then((user) => { setUsers(getUsers()); return user; }),
+  // Staff need every account (the attendance register lists all students).
+  const loadUsers = useCallback(() => {
+    if (!readSession()) { setUsers([]); return Promise.resolve([]); }
+    return api('GET', '/api/users').then((list) => { setUsers(list); return list; }).catch(() => []);
+  }, []);
+  useEffect(() => { loadUsers(); }, [session, loadUsers]);
+
+  const login = useCallback(
+    (email, pass, remember) => api('POST', '/api/auth/login', { email, password: pass, remember: !!remember }),
     []
   );
 
-  /* Settings → Account / Security */
-  const updateUsers = useCallback((nextUsers) => {
-    saveUsers(nextUsers);
-    setUsers(getUsers());
-  }, []);
+  const signup = useCallback((data) => api('POST', '/api/auth/signup', data), []);
 
+  /* Settings → Account / Security */
+  const updateAccount = useCallback(
+    (name, email) =>
+      api('PUT', '/api/auth/account', { name, email }).then((user) => {
+        setSession(user, !!localStorage.getItem(KEY.session));
+        return user;
+      }),
+    [setSession]
+  );
+  const updatePassword = useCallback((current, next) => api('PUT', '/api/auth/password', { current, next }), []);
+
+  const realRole = (session && session.role) || null;
   const value = {
     session,
-    role: (session && session.role) || null,
+    role: realRole === 'dean' ? 'teacher' : realRole,   // which screens to show
+    isDean: realRole === 'dean',                        // who may approve leave
     users,
-    getUsers,
+    loadUsers,
     login,
     signup,
     setSession,
     clearSession,
-    updateUsers,
+    updateAccount,
+    updatePassword,
   };
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

@@ -1,124 +1,89 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { KEY, load, save } from '../utils/storage';
-import { today, d2 } from '../utils/format';
-import { EXPIRY_MS, isMe, isMine, submittedRows } from '../utils/attendance';
+import { today } from '../utils/format';
+import { isMe, isMine, submittedRows } from '../utils/attendance';
+import { api } from '../utils/api';
 import { useAuth } from './AuthContext';
 import { useRouter } from './RouterContext';
+import { useToast } from './ToastContext';
 
 /* ============================================================
-   DATA CONTEXT — everything the app stores in localStorage:
+   DATA CONTEXT — everything now lives in the backend database:
    attendance registers, medical / duty leaves, decisions on the
    demo leave cards, notification "seen" marker, settings.
-   Re-read from storage on every page switch and when another
-   tab changes it (same as the original refreshAll()).
+   GET /api/data returns it all in one request. It is re-read on
+   every page switch and whenever the window gets focus (so a
+   dean's decision shows up for the student without a reload).
+   The server only sends what this user may see.
    ============================================================ */
 const DataContext = createContext(null);
 
-/* Medical leaves pending for more than 5 days become "Expired". */
-function loadLeaves() {
-  const list = load(KEY.leaves, []);
-  const now = Date.now();
-  let changed = false;
-  list.forEach((r) => {
-    if (r.type === 'medical' && r.status === 'Pending' && now - r.applied > EXPIRY_MS) {
-      r.status = 'Expired';
-      changed = true;
-    }
-  });
-  if (changed) save(KEY.leaves, list);
-  return list;
-}
-
-function readAll() {
-  return {
-    attendance: load(KEY.attendance, {}),
-    leaves: loadLeaves(),
-    decisions: load(KEY.decisions, {}),
-    seen: load(KEY.seen, ''),
-    settings: load(KEY.settings, {}),
-    lang: load(KEY.lang, null),
-  };
-}
+const EMPTY = { attendance: {}, leaves: [], decisions: {}, seen: '', settings: {}, lang: null };
 
 export function DataProvider({ children }) {
-  const { session } = useAuth();
+  const { session, isDean } = useAuth();
   const { navCount } = useRouter();
-  const [data, setData] = useState(readAll);
+  const toast = useToast();
+  const [data, setData] = useState(EMPTY);
 
-  const reload = useCallback(() => setData(readAll()), []);
+  const reload = useCallback(() => {
+    if (!session) { setData(EMPTY); return Promise.resolve(); }
+    return api('GET', '/api/data')
+      .then((d) => setData(d))
+      .catch((err) => { if (err.status !== 401) toast(err.message, 'error'); });
+  }, [session, toast]);
 
-  // Page switch -> refresh (also expires old medical requests).
+  // Sign-in / page switch -> refresh.
   useEffect(() => { reload(); }, [navCount, reload]);
 
-  // Another tab wrote to localStorage -> refresh.
+  // Back to this window (e.g. after approving in another one) -> refresh.
   useEffect(() => {
-    window.addEventListener('storage', reload);
-    return () => window.removeEventListener('storage', reload);
+    window.addEventListener('focus', reload);
+    return () => window.removeEventListener('focus', reload);
   }, [reload]);
+
+  /* A failed save shows the server's message and re-syncs the screen (resolves to null). */
+  const failed = useCallback((err) => { toast(err.message, 'error'); reload(); return null; }, [toast, reload]);
 
   /* ---------- attendance ---------- */
   const saveRegisterRecord = useCallback((key, record) => {
-    const all = load(KEY.attendance, {});
-    all[key] = record;
-    save(KEY.attendance, all);
-    setData((d) => ({ ...d, attendance: all }));
-  }, []);
+    setData((d) => ({ ...d, attendance: { ...d.attendance, [key]: record } }));   // show it straight away
+    return api('POST', '/api/registers', { key, record })
+      .then((saved) => setData((d) => ({ ...d, attendance: { ...d.attendance, [key]: saved } })))
+      .catch(failed);
+  }, [failed]);
 
   /* ---------- leaves ---------- */
-  const addLeave = useCallback((type, fields) => {
-    const s = session || {};
-    const now = new Date();
-    const list = load(KEY.leaves, []);
-    const r = {
-      id: type[0] + now.getTime(),
-      type,
-      studentId: s.id || '',
-      studentName: s.name || '',
-      applied: now.getTime(),
-      appliedDate: today(),
-      appliedTime: d2(now.getHours()) + ':' + d2(now.getMinutes()),
-      start: fields.start,
-      end: fields.end,
-      reason: fields.reason,
-      cert: fields.cert || '',
-      status: 'Pending',
-      comment: '',
-    };
-    list.push(r);
-    save(KEY.leaves, list);
-    setData((d) => ({ ...d, leaves: loadLeaves() }));
-    return r;
-  }, [session]);
+  // fields: { start, end, reason, cert?, certData? } -> Promise of the saved request
+  const addLeave = useCallback((type, fields) =>
+    api('POST', '/api/leaves', { type, ...fields, clientDate: today() })
+      .then((r) => { setData((d) => ({ ...d, leaves: d.leaves.concat(r) })); return r; }),
+  []);
 
-  const decideLeave = useCallback((id, status, comment) => {
-    const list = load(KEY.leaves, []);
-    list.forEach((r) => {
-      if (r.id === id) { r.status = status; r.comment = comment; }
-    });
-    save(KEY.leaves, list);
-    setData((d) => ({ ...d, leaves: loadLeaves() }));
-  }, []);
+  // Dean only (the server refuses everyone else). Resolves with { ..., converted }, or null on failure.
+  const decideLeave = useCallback((id, status, comment) =>
+    api('PATCH', '/api/leaves/' + encodeURIComponent(id), { status, comment })
+      .then((r) => { reload(); return r; })
+      .catch(failed),
+  [reload, failed]);
+  // (addLeave above rejects instead, so the form can keep what the student typed)
 
   /* decisions on the built-in demo cards, keyed by student name */
   const decideStatic = useCallback((name, status) => {
-    const dec = load(KEY.decisions, {});
-    dec[name] = status;
-    save(KEY.decisions, dec);
-    setData((d) => ({ ...d, decisions: dec }));
-  }, []);
+    setData((d) => ({ ...d, decisions: { ...d.decisions, [name]: status } }));
+    return api('PUT', '/api/decisions/' + encodeURIComponent(name), { status }).catch(failed);
+  }, [failed]);
 
   /* ---------- settings ---------- */
   const saveSetting = useCallback((index, checked) => {
-    const st = load(KEY.settings, {});
-    st[index] = checked;
-    save(KEY.settings, st);
-    setData((d) => ({ ...d, settings: st }));
-  }, []);
+    const settings = { ...data.settings, [index]: checked };
+    setData((d) => ({ ...d, settings }));
+    return api('PUT', '/api/settings', { settings }).catch(failed);
+  }, [data.settings, failed]);
 
   const saveLang = useCallback((index) => {
-    save(KEY.lang, index);
     setData((d) => ({ ...d, lang: index }));
-  }, []);
+    return api('PUT', '/api/settings', { lang: index }).catch(failed);
+  }, [failed]);
 
   /* ---------- derived ---------- */
   const submitted = useMemo(() => submittedRows(data.attendance), [data.attendance]);
@@ -131,18 +96,18 @@ export function DataProvider({ children }) {
   /* ---------- notifications ---------- */
   const notifIds = useMemo(() => {
     const role = session && session.role;
-    if (role === 'teacher') return data.leaves.filter((r) => r.status === 'Pending').map((r) => r.id);
+    if (isDean) return data.leaves.filter((r) => r.status === 'Pending').map((r) => r.id);
     if (role === 'student') return myLeaves.filter((r) => r.status !== 'Pending').map((r) => r.id + r.status);
     return [];
-  }, [session, data.leaves, myLeaves]);
+  }, [session, isDean, data.leaves, myLeaves]);
 
   const sig = notifIds.join(',');
   const hasUnseen = !!sig && sig !== data.seen;
 
   const markSeen = useCallback(() => {
-    save(KEY.seen, sig);
     setData((d) => ({ ...d, seen: sig }));
-  }, [sig]);
+    if (session) api('PUT', '/api/settings', { seen: sig }).catch(() => {});
+  }, [sig, session]);
 
   const value = {
     ...data,
@@ -152,6 +117,7 @@ export function DataProvider({ children }) {
     notifIds,
     hasUnseen,
     markSeen,
+    reload,
     saveRegisterRecord,
     addLeave,
     decideLeave,

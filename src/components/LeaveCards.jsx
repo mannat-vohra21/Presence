@@ -1,38 +1,62 @@
 import { Fragment, useRef } from 'react';
 import FItem from './FItem';
+import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
 import { useToast } from '../context/ToastContext';
 import { fmtRange } from '../utils/format';
 
-/* Approve / Reject — stored requests update their status (+ comment);
-   the built-in demo cards remember the decision by student name. */
+/* Approve / Reject — ONLY the dean can decide medical and duty leave
+   (the server checks this too). Stored requests update their status
+   (+ comment); the built-in demo cards remember the decision by name.
+   Approving a request also turns the student's absences on those
+   dates into Medical / Duty Leave, so their percentage goes up. */
 function useDecide() {
   const { decideLeave, decideStatic } = useData();
   const toast = useToast();
   return (reqId, name, status, comment) => {
-    if (reqId) decideLeave(reqId, status, comment || '');
-    else decideStatic(name, status);
-    toast('Leave ' + status.toLowerCase() + '.', status === 'Approved' ? 'ok' : 'error');
+    if (!reqId) {
+      decideStatic(name, status);
+      toast('Leave ' + status.toLowerCase() + '.', status === 'Approved' ? 'ok' : 'error');
+      return;
+    }
+    decideLeave(reqId, status, comment || '').then((r) => {
+      if (!r) return; // failed: the error message was already shown
+      const fixed = r.converted ? ' ' + r.converted + ' class' + (r.converted > 1 ? 'es' : '') + ' updated in the register.' : '';
+      toast('Leave ' + status.toLowerCase() + '.' + fixed, status === 'Approved' ? 'ok' : 'error');
+    });
   };
 }
 
 function Actions({ decided, onDecide }) {
+  const { isDean } = useAuth();
   return (
     <div className="actions">
       {decided ? (
         <span className={'badge ' + decided.toLowerCase()}>{decided}</span>
-      ) : (
+      ) : isDean ? (
         <>
           <button className="btn btn-success btn-sm" onClick={() => onDecide('Approved')}>Approve</button>
           <button className="btn btn-danger btn-sm" onClick={() => onDecide('Rejected')}>Reject</button>
         </>
+      ) : (
+        <span className="badge pending" title="Medical and duty leave are approved by the Dean only">Awaiting Dean</span>
       )}
     </div>
   );
 }
 
+/* "View certificate" opens the uploaded file (served by the API). */
+function CertLink({ reqId, has }) {
+  if (!reqId || !has) return null;
+  return (
+    <a className="link-accent" href={'/api/leaves/' + encodeURIComponent(reqId) + '/certificate'} target="_blank" rel="noreferrer" style={{ fontSize: '13px' }}>
+      📎 View certificate
+    </a>
+  );
+}
+
 /* ---------------- teacher dashboard: "Pending Leave Approvals" ---------------- */
-function DashCard({ reqId, name, icon, title, sub, decided }) {
+function DashCard({ reqId, name, icon, title, sub, decided, hasFile }) {
   const decide = useDecide();
   const actionsText = decided || 'Approve Reject';
   return (
@@ -41,6 +65,7 @@ function DashCard({ reqId, name, icon, title, sub, decided }) {
       <div style={{ flex: 1 }}>
         <b>{title}</b>
         <p className="text-dim" style={{ fontSize: '13px', margin: '4px 0 0' }}>{sub}</p>
+        <CertLink reqId={reqId} has={hasFile} />
         <Actions decided={decided} onDecide={(status) => decide(reqId, name, status, '')} />
       </div>
     </FItem>
@@ -62,6 +87,7 @@ export function DashboardApprovals() {
             icon={r.type === 'duty' ? '🗂️' : '🩺'}
             title={r.studentName + ' — ' + (r.type === 'duty' ? 'Duty' : 'Medical') + ' Leave'}
             sub={fmtRange(r.start, r.end) + ' · ' + r.reason + (r.cert ? ', certificate attached' : '')}
+            hasFile={r.hasCertFile}
           />
           <hr className="rule" data-req-hr="1" />
         </Fragment>
@@ -74,8 +100,9 @@ export function DashboardApprovals() {
 }
 
 /* ---------------- medical page (teacher): "Pending Approval" ---------------- */
-function MedicalCard({ reqId, name, rollLine, dateLine, decided }) {
+function MedicalCard({ reqId, name, rollLine, dateLine, decided, hasFile }) {
   const decide = useDecide();
+  const { isDean } = useAuth();
   const comment = useRef(null);
   const status = decided || 'Pending';
   const actionsText = decided || 'Approve Reject';
@@ -93,7 +120,8 @@ function MedicalCard({ reqId, name, rollLine, dateLine, decided }) {
           <span className={'badge ' + status.toLowerCase()}>{status}</span>
         </div>
         <p className="text-dim" style={{ fontSize: '13px', marginTop: '8px' }}>{dateLine}</p>
-        <div className="field mt-24"><textarea ref={comment} rows="2" placeholder="Add a comment (optional)" disabled={!!decided}></textarea></div>
+        <CertLink reqId={reqId} has={hasFile} />
+        <div className="field mt-24"><textarea ref={comment} rows="2" placeholder="Add a comment (optional)" disabled={!!decided || !isDean}></textarea></div>
         <Actions
           decided={decided}
           onDecide={(s) => decide(reqId, name, s, comment.current ? comment.current.value.trim() : '')}
@@ -117,6 +145,7 @@ export function MedicalApprovals({ style }) {
             name={r.studentName}
             rollLine={'Roll ' + r.studentId + ' · ' + r.reason}
             dateLine={fmtRange(r.start, r.end) + ' · Applied ' + fmtRange(r.appliedDate, r.appliedDate) + (r.cert ? ' · Certificate: ' + r.cert : '')}
+            hasFile={r.hasCertFile}
           />
           <hr className="rule" data-req-hr="1" />
         </Fragment>

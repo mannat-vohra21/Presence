@@ -1,19 +1,15 @@
 /* ============================================================
-   LOCAL STORAGE — every key the app persists, plus safe helpers.
+   LOCAL STORAGE — what stays on this device, plus safe helpers.
    (Topic 6: Local Storage)
+   Shared data (accounts, attendance, leaves, settings) now lives
+   in the backend database; the browser keeps only per-device
+   things: who is signed in, the theme, and the calculator inputs.
    ============================================================ */
 
 export const KEY = {
-  users: 'am_users',
   session: 'am_session',
   theme: 'presence-theme',
-  attendance: 'presence-attendance',
-  leaves: 'presence-leaves',
-  decisions: 'presence-leave-decisions',
   calc: 'presence-calc',
-  seen: 'presence-notif-seen',
-  settings: 'presence-settings',
-  lang: 'presence-lang',
 };
 
 /* Read JSON from localStorage, falling back when missing or broken. */

@@ -14,13 +14,15 @@ export default function MainArea({ placeholder, chip, children }) {
   const toast = useToast();
 
   const name = session ? session.name : chip.name;
-  const roleLabel = session ? (session.role === 'teacher' ? 'Teacher' : 'Student') : chip.role;
+  const ROLE_LABEL = { teacher: 'Teacher', dean: 'Dean', student: 'Student' };
+  const roleLabel = session ? ROLE_LABEL[session.role] || 'Student' : chip.role;
   const initials = (session && initialsOf(session.name)) || chip.initials;
 
   function openNotifs() {
     const n = notifIds.length;
     const role = session && session.role;
-    if (role === 'teacher') toast(n ? 'You have ' + n + ' pending leave request' + (n > 1 ? 's' : '') + '.' : 'No pending approvals.');
+    if (role === 'dean') toast(n ? 'You have ' + n + ' pending leave request' + (n > 1 ? 's' : '') + ' to review.' : 'No pending approvals.');
+    else if (role === 'teacher') toast('Leave requests are approved by the Dean.');
     else if (role === 'student') toast(n ? n + ' of your leave request' + (n > 1 ? 's have' : ' has') + ' been decided.' : 'No new notifications.');
     else toast('No new notifications.');
     markSeen();

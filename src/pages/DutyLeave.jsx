@@ -37,9 +37,9 @@ function DutyModal({ onClose }) {
     if (!name) { toast('Enter the event or duty name.', 'error'); return; }
     if (!s) { toast('Select the start date.', 'error'); return; }
     if (en < s) { toast('End date cannot be before start date.', 'error'); return; }
-    addLeave('duty', { start: s, end: en, reason: name });
-    onClose();
-    toast('Duty leave request submitted.', 'ok');
+    addLeave('duty', { start: s, end: en, reason: name })
+      .then(() => { onClose(); toast('Duty leave request sent to the Dean.', 'ok'); })
+      .catch((err) => toast(err.message, 'error'));
   }
 
   return createPortal(
@@ -92,17 +92,17 @@ function DutyBody() {
   const latest = mine[mine.length - 1];
   let timeline = [
     { dot: 'done', title: 'Submitted', text: '25 Jul, 10:20 AM — Inter-college Hackathon' },
-    { dot: 'done', title: 'Forwarded to Teacher', text: '25 Jul, 10:21 AM — Ravi Sharma notified' },
+    { dot: 'done', title: 'Forwarded to Dean', text: '25 Jul, 10:21 AM — Dean notified' },
     { dot: 'pending-dot', title: 'Awaiting Approval', text: 'Expected response within 3 working days' },
   ];
   if (latest) {
     const when = fmtRange(latest.appliedDate, latest.appliedDate) + ', ' + latest.appliedTime;
     timeline = [
       { dot: 'done', title: 'Submitted', text: when + ' — ' + latest.reason },
-      { dot: 'done', title: 'Forwarded to Teacher', text: when + ' — Teacher notified' },
+      { dot: 'done', title: 'Forwarded to Dean', text: when + ' — Dean notified' },
       latest.status === 'Pending'
         ? { dot: 'pending-dot', title: 'Awaiting Approval', text: 'Expected response within 3 working days' }
-        : { dot: 'done', title: latest.status, text: latest.comment ? 'Teacher comment: ' + latest.comment : 'Decision recorded by your teacher' },
+        : { dot: 'done', title: latest.status, text: (latest.decidedBy || 'Dean') + (latest.comment ? ': ' + latest.comment : ' recorded the decision') },
     ];
   }
 

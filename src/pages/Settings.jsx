@@ -7,7 +7,6 @@ import { useData } from '../context/DataContext';
 import { useRouter } from '../context/RouterContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
-import { KEY, getRaw } from '../utils/storage';
 
 const rowStyle = { justifyContent: 'space-between', alignItems: 'center', padding: '12px 0' };
 
@@ -31,7 +30,7 @@ function Toggle({ index, last, topBorder }) {
 }
 
 export default function Settings() {
-  const { session, getUsers, updateUsers, setSession } = useAuth();
+  const { session, updateAccount: saveAccount, updatePassword: savePassword } = useAuth();
   const me = useMe();
   const { lang, saveLang } = useData();
   const { navCount } = useRouter();
@@ -74,33 +73,22 @@ export default function Settings() {
     const email = accEmail.trim();
     if (!name) { toast('Name cannot be empty.', 'error'); return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast('Enter a valid email address.', 'error'); return; }
-    const users = getUsers();
-    if (email.toLowerCase() !== me.email.toLowerCase() && users.some((u) => u.email.toLowerCase() === email.toLowerCase())) {
-      toast('That email is already registered.', 'error'); return;
-    }
-    const user = users.filter((u) => u.email.toLowerCase() === me.email.toLowerCase())[0];
-    if (!user) { toast('Account not found.', 'error'); return; }
-    user.name = name;
-    user.email = email;
-    updateUsers(users);
-    const remember = !!getRaw(KEY.session);
-    setSession(user, remember);
-    toast('Account updated.', 'ok');
+    saveAccount(name, email)
+      .then(() => toast('Account updated.', 'ok'))
+      .catch((err) => toast(err.message, 'error'));
   }
 
   function updatePassword() {
     if (!me.email) { toast('Sign in first.', 'error'); return; }
-    const users = getUsers();
-    const user = users.filter((u) => u.email.toLowerCase() === me.email.toLowerCase())[0];
-    if (!user) { toast('Account not found.', 'error'); return; }
-    if (curPass !== user.password) { toast('Current password is incorrect.', 'error'); return; }
     if (newPass.length < 6) { toast('New password must be at least 6 characters.', 'error'); return; }
     if (newPass === curPass) { toast('New password must be different.', 'error'); return; }
-    user.password = newPass;
-    updateUsers(users);
-    setCurPass('');
-    setNewPass('');
-    toast('Password updated.', 'ok');
+    savePassword(curPass, newPass)       // the server checks the current password
+      .then(() => {
+        setCurPass('');
+        setNewPass('');
+        toast('Password updated.', 'ok');
+      })
+      .catch((err) => toast(err.message, 'error'));
   }
 
   const panelRef = (key) => (el) => { panels.current[key] = el; };

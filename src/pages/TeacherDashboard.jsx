@@ -41,7 +41,7 @@ export default function TeacherDashboard() {
     downloadCsv('students-below-75.csv', headers, rows);
   }
 
-  const firstName = session && session.role === 'teacher' ? session.name.split(' ')[0] : 'Ravi';
+  const firstName = session && session.role !== 'student' ? session.name.replace(/^(Dr|Prof)\.?\s+/i, '').split(' ')[0] : 'Ravi';
 
   return (
     <AppShell
